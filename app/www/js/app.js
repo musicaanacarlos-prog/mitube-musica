@@ -170,9 +170,11 @@ async function syncAll() {
     if (S.view.name !== 'upload') render();
     autoDownload();
     pushAutoLibrary();
+    if (isNative) setTimeout(() => enhanceLibrary(true), 8000);
   } catch (e) {
     console.warn('sync', e);
-    if (!S.library.songs.length) toast('No se pudo conectar con la nube. Revisa la conexión.');
+    if (/\(403\)/.test(e.message || '')) toast('La nube ha llegado a su límite de hoy. Suenan las canciones guardadas en el móvil.');
+    else if (!S.library.songs.length) toast('No se pudo conectar con la nube. Revisa la conexión.');
   }
 }
 
@@ -586,9 +588,9 @@ function viewSettings() {
   }
   const e = S.enhance;
   const missingArt = S.library.songs.filter((x) => !hasCover(x) && !x.artTried).length;
-  const missingGain = S.library.songs.filter((x) => typeof x.gain !== 'number').length;
+  const missingGain = S.library.songs.filter(canMeasure).length;
   h += `<div class="setting"><div><strong>Igualar volumen</strong><p>Todas las canciones suenan igual de alto</p></div><button class="switch ${st.normalize ? 'on' : ''}" data-toggle="normalize" aria-label="Igualar volumen"></button></div>
-    <div class="setting"><div><strong>Mejorar biblioteca</strong><p>${e.running ? esc(e.label) : missingArt || missingGain ? `Busca carátulas (${missingArt} sin carátula) y mide el volumen (${missingGain} sin medir). Mejor con wifi.` : 'Todo listo: carátulas buscadas y volumen medido'}</p></div>${missingArt || missingGain || e.running ? `<button class="btn btn-small" data-action="enhance" ${e.running ? 'disabled' : ''}>${icon('sparkles')}${e.running ? `${e.done}/${e.total}` : 'Mejorar'}</button>` : ''}</div>
+    <div class="setting"><div><strong>Mejorar biblioteca</strong><p>${e.running ? esc(e.label) : missingArt || missingGain ? `Busca carátulas (${missingArt} sin carátula) y mide el volumen (${missingGain} sin medir).` : 'Todo listo: carátulas buscadas y volumen medido'}</p></div>${missingArt || missingGain || e.running ? `<button class="btn btn-small" data-action="enhance" ${e.running ? 'disabled' : ''}>${icon('sparkles')}${e.running ? `${e.done}/${e.total}` : 'Mejorar'}</button>` : ''}</div>
   </div><h2 class="settings-title">App</h2><div class="box">`;
   h += `<div class="setting"><div><strong>Versión ${esc(APP_VERSION)}</strong><p>${isNative ? 'La app avisa sola cuando hay una nueva' : 'Versión web'}</p></div>${isNative ? `<button class="btn btn-small" data-action="check-update">${icon('refresh')}Buscar</button>` : ''}</div>
   </div>`;
@@ -651,7 +653,7 @@ async function doAction(a, el) {
       st.crossfadeSec = Math.max(2, Math.min(12, (st.crossfadeSec || 6) + (a === 'cf-plus' ? 1 : -1)));
       ls.set('mt_settings', st); applyAudioPrefs(); return render();
     }
-    case 'enhance': return enhanceLibrary();
+    case 'enhance': return enhanceLibrary(false);
   }
 }
 
@@ -1088,11 +1090,15 @@ async function showWrapped(btn) {
 }
 
 /* ================= mejorar biblioteca: carátulas + volumen ================= */
-async function enhanceLibrary() {
+// Para medir el volumen no se descarga nada extra: en el APK se usan las canciones ya guardadas en el móvil
+// y en la web solo el principio de cada mp3 (así no se gasta el límite diario de descargas de la nube).
+const canMeasure = (x) => typeof x.gain !== 'number' && (isNative ? S.dl.has(localName(x)) : extOf(x) === 'mp3');
+async function enhanceLibrary(quiet = false) {
   const e = S.enhance;
   if (e.running) return;
   const needArt = S.library.songs.filter((x) => !hasCover(x) && !x.artTried);
-  const needGain = S.library.songs.filter((x) => typeof x.gain !== 'number');
+  const needGain = S.library.songs.filter(canMeasure);
+  if (!needArt.length && !needGain.length) { if (!quiet) toast('No hay nada que mejorar ahora'); return; }
   e.running = true; e.done = 0; e.total = needArt.length + needGain.length;
   const pending = new Map(); // id -> cambios
   const add = (id, ch) => pending.set(id, { ...(pending.get(id) || {}), ...ch });
@@ -1120,8 +1126,9 @@ async function enhanceLibrary() {
       let gain = null;
       try {
         const local = S.dl.get(localName(s));
-        const url = local ? window.Capacitor.convertFileSrc(local) : await S.cloud.presign(s.file);
-        const buf = await fetch(url).then((r) => { if (!r.ok) throw new Error(); return r.arrayBuffer(); });
+        const buf = local
+          ? await fetch(window.Capacitor.convertFileSrc(local)).then((r) => { if (!r.ok) throw new Error(); return r.arrayBuffer(); })
+          : await fetch(await S.cloud.presign(s.file), { headers: { Range: 'bytes=0-1499999' } }).then((r) => { if (!r.ok) throw new Error(); return r.arrayBuffer(); });
         gain = await measureGain(buf);
       } catch { /* se reintenta otro día */ }
       if (typeof gain === 'number') add(s.id, { gain });
@@ -1129,11 +1136,11 @@ async function enhanceLibrary() {
       if (pending.size >= 10) await flush();
     }
     await flush();
-    toast('Biblioteca mejorada');
+    if (!quiet) toast('Biblioteca mejorada');
   } finally {
     e.running = false;
-    render();
-    autoDownload();
+    if (!quiet || S.view.name === 'settings') render();
+    if (!quiet) autoDownload();
     pushAutoLibrary();
   }
 }
@@ -1263,6 +1270,7 @@ async function autoDownload(force = false) {
   }
   if (['library', 'settings', 'all'].includes(S.view.name)) render();
   pushAutoLibrary();
+  setTimeout(() => enhanceLibrary(true), 5000);
 }
 
 // Pasa la biblioteca al reproductor nativo para que Android Auto pueda mostrarla en el coche.

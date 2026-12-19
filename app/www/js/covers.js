@@ -1,4 +1,4 @@
-// Busca carátulas en el catálogo público de iTunes (sin cuenta ni clave) a partir de artista y título.
+// Busca carátulas en catálogos públicos (Deezer y, si falla, iTunes), sin cuenta ni clave, a partir de artista y título.
 const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/\b(feat|ft)\.?\b.*$/, ' ').replace(/[^a-z0-9ñ ]+/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -29,19 +29,47 @@ function score(song, r) {
   return artistOk ? 3 : 0;
 }
 
-export async function findCover(song) {
-  const terms = [`${song.artist || ''} ${song.title}`.trim(), song.title];
+function jsonpDeezer(q) {
+  return jsonp(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=10&output=jsonp`);
+}
+
+async function fromDeezer(song, terms) {
+  let reached = false;
+  for (const term of terms) {
+    const d = await jsonpDeezer(term);
+    if (!d || d.error) continue;
+    reached = true;
+    let best = null; let bestScore = 0;
+    for (const r of d.data || []) {
+      const sc = score(song, { trackName: r.title_short || r.title, artistName: r.artist && r.artist.name });
+      if (sc > bestScore && r.album && (r.album.cover_xl || r.album.cover_big)) { best = r; bestScore = sc; }
+    }
+    if (best && (bestScore >= 3 || (!song.artist && bestScore >= 1))) return { reached, url: best.album.cover_xl || best.album.cover_big };
+  }
+  return { reached, url: null };
+}
+
+async function fromItunes(song, terms) {
   let reached = false;
   for (const term of terms) {
     const d = await jsonp(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=10&country=ES`);
-    if (d) reached = true;
-    const results = (d && d.results) || [];
+    if (!d) continue;
+    reached = true;
     let best = null; let bestScore = 0;
-    for (const r of results) { const sc = score(song, r); if (sc > bestScore) { best = r; bestScore = sc; } }
+    for (const r of d.results || []) { const sc = score(song, r); if (sc > bestScore) { best = r; bestScore = sc; } }
     if (best && best.artworkUrl100 && (bestScore >= 3 || (!song.artist && bestScore >= 1))) {
-      return best.artworkUrl100.replace(/\/\d+x\d+bb\./, '/600x600bb.');
+      return { reached, url: best.artworkUrl100.replace(/\/\d+x\d+bb\./, '/600x600bb.') };
     }
   }
-  if (!reached) throw new Error('sin conexión con el catálogo');
+  return { reached, url: null };
+}
+
+export async function findCover(song) {
+  const terms = [`${song.artist || ''} ${song.title}`.trim(), song.title];
+  const dz = await fromDeezer(song, terms);
+  if (dz.url) return dz.url;
+  const it = await fromItunes(song, terms);
+  if (it.url) return it.url;
+  if (!dz.reached && !it.reached) throw new Error('sin conexión con el catálogo');
   return null;
 }
