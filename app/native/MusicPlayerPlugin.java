@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -126,6 +127,11 @@ public class MusicPlayerPlugin extends Plugin {
                 .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC);
         String art = o.optString("artwork", "");
         if (!art.isEmpty()) md.setArtworkUri(Uri.parse(art));
+        if (o.has("gain")) {
+            Bundle ex = new Bundle();
+            ex.putDouble("gain", o.optDouble("gain", 0.0));
+            md.setExtras(ex);
+        }
         MediaItem.Builder b = new MediaItem.Builder()
                 .setMediaId(o.optString("id", uri))
                 .setMediaMetadata(md.build());
@@ -183,14 +189,95 @@ public class MusicPlayerPlugin extends Plugin {
     @PluginMethod
     public void getState(PluginCall call) { withController(call, c -> call.resolve(stateObject())); }
 
+    /* ---------- cola ---------- */
+
+    @PluginMethod
+    public void getQueue(PluginCall call) {
+        withController(call, c -> {
+            JSArray ids = new JSArray();
+            for (int i = 0; i < c.getMediaItemCount(); i++) ids.put(c.getMediaItemAt(i).mediaId);
+            JSObject r = new JSObject();
+            r.put("ids", ids);
+            r.put("index", c.getCurrentMediaItemIndex());
+            r.put("shuffle", c.getShuffleModeEnabled());
+            call.resolve(r);
+        });
+    }
+
+    @PluginMethod
+    public void insertItems(PluginCall call) {
+        JSArray arr = call.getArray("items");
+        int index = call.getInt("index", -1);
+        List<MediaItem> items = new ArrayList<>();
+        try { for (int i = 0; i < arr.length(); i++) items.add(buildItem(arr.getJSONObject(i))); }
+        catch (Exception e) { call.reject("Canciones no válidas"); return; }
+        withController(call, c -> {
+            int at = index < 0 || index > c.getMediaItemCount() ? c.getMediaItemCount() : index;
+            c.addMediaItems(at, items);
+            if (c.getPlaybackState() == Player.STATE_IDLE) c.prepare();
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void moveItem(PluginCall call) {
+        int from = call.getInt("from", -1);
+        int to = call.getInt("to", -1);
+        withController(call, c -> {
+            int n = c.getMediaItemCount();
+            if (from >= 0 && to >= 0 && from < n && to < n && from != to) c.moveMediaItem(from, to);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void removeItems(PluginCall call) {
+        int from = call.getInt("from", -1);
+        int to = call.getInt("to", -1);
+        withController(call, c -> {
+            int n = c.getMediaItemCount();
+            int a = Math.max(0, from), b = Math.min(n, to);
+            if (a < b) c.removeMediaItems(a, b);
+            call.resolve();
+        });
+    }
+
+    /* ---------- escuchas registradas por el servicio ---------- */
+
+    @PluginMethod
+    public void takePlays(PluginCall call) {
+        io.execute(() -> {
+            JSArray out = new JSArray();
+            synchronized (PlaybackService.PLAYS_LOCK) {
+                File f = new File(getContext().getFilesDir(), PlaybackService.PLAYS_FILE);
+                if (f.exists()) {
+                    try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(f), StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = br.readLine()) != null) {
+                            line = line.trim();
+                            if (line.isEmpty()) continue;
+                            try { out.put(new JSONObject(line)); } catch (Exception ignored) { }
+                        }
+                    } catch (Exception ignored) { }
+                    f.delete();
+                }
+            }
+            JSObject r = new JSObject();
+            r.put("plays", out);
+            call.resolve(r);
+        });
+    }
+
     /* ---------- biblioteca para Android Auto ---------- */
 
     @PluginMethod
     public void setLibrary(PluginCall call) {
+        JSObject data = call.getObject("data");
         JSArray arr = call.getArray("items");
+        final String json = data != null ? data.toString() : (arr != null ? arr.toString() : "[]");
         io.execute(() -> {
             try (OutputStream os = new FileOutputStream(new File(getContext().getFilesDir(), PlaybackService.LIBRARY_FILE))) {
-                os.write((arr == null ? "[]" : arr.toString()).getBytes(StandardCharsets.UTF_8));
+                os.write(json.getBytes(StandardCharsets.UTF_8));
                 call.resolve();
             } catch (Exception e) { call.reject("No se pudo guardar la biblioteca"); }
         });

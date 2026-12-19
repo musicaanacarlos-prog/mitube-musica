@@ -16,7 +16,7 @@ for (const f of ['geist-latin-wght-normal.woff2', 'geist-latin-ext-wght-normal.w
 const outline = ['home','search','books','plus','upload','player-play','player-pause','player-skip-forward',
   'player-skip-back','arrows-shuffle','repeat','repeat-once','heart','dots-vertical','chevron-down','chevron-left',
   'chevron-right','music','microphone-2','playlist','trash','pencil','download','cloud-check','settings','logout',
-  'refresh','x','check','folder','user','alert-triangle','disc','playlist-add','list','cloud-download','device-mobile'];
+  'refresh','x','check','folder','user','alert-triangle','disc','playlist-add','list','cloud-download','device-mobile', 'moon', 'grip-vertical', 'chart-bar', 'sparkles', 'clock', 'corner-down-right'];
 const filled = ['heart','player-play','player-pause','player-skip-forward','player-skip-back','circle-check'];
 const inner = (file) => {
   const svg = fs.readFileSync(file, 'utf8');
