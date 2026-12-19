@@ -17,7 +17,10 @@ jobs:
           API=$(echo "$AUTH" | jq -r .apiInfo.storageApi.apiUrl)
           TOKEN=$(echo "$AUTH" | jq -r .authorizationToken)
           ACC=$(echo "$AUTH" | jq -r .accountId)
-          BUCKET_ID=$(echo "$AUTH" | jq -r '.apiInfo.storageApi.allowed.buckets[0].id')
+          BUCKET_ID=$(echo "$AUTH" | jq -r '.apiInfo.storageApi.allowed.buckets[0].id // .apiInfo.storageApi.allowed.bucketId // empty')
+          [ -z "$BUCKET_ID" ] && BUCKET_ID=f365ab045d2f8ee9a720051e
+          echo "bucket: $BUCKET_ID"
+          echo "$AUTH" | jq '.apiInfo.storageApi.allowed | {buckets, capabilities}'
           RULES='[{"corsRuleName":"mitubeApp","allowedOrigins":["https://localhost","https://musicaanacarlos-prog.github.io"],"allowedOperations":["s3_get","s3_head","s3_put","s3_delete","s3_post","b2_download_file_by_name","b2_download_file_by_id"],"allowedHeaders":["*"],"exposeHeaders":["ETag","x-amz-request-id"],"maxAgeSeconds":3600}]'
           BODY=$(jq -n --arg a "$ACC" --arg b "$BUCKET_ID" --argjson r "$RULES" '{accountId:$a,bucketId:$b,corsRules:$r}')
-          curl -sS -H "Authorization: $TOKEN" -d "$BODY" "$API/b2api/v3/b2_update_bucket" | jq '{bucketName, corsRules}'
+          curl -sS -H "Authorization: $TOKEN" -d "$BODY" "$API/b2api/v3/b2_update_bucket" | tee /tmp/resp.json | jq '{bucketName, corsRules, status, code, message}'
