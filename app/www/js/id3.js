@@ -114,12 +114,23 @@ function parseMp4(buf) {
   return { tags };
 }
 
+// Quita la "basura" típica de nombres de archivo: (Official Video), (youtube), - CanalVEVO, [HD]...
+export function cleanTitle(s) {
+  return String(s || '')
+    .replace(/\s*[\(\[][^\)\]]*\b(official|oficial|video|v[ií]deo|audio|lyrics?|letra|hd|hq|4k|youtube|visuali[sz]er|vevo|clip)\b[^\)\]]*[\)\]]/gi, '')
+    .replace(/\s*[\(\[]\s*v?\d+(\.\d+)?\s*[\)\]]/gi, '')
+    .replace(/\s+[-–|]\s+[^-–|]*vevo\s*$/i, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/[\s\-–|]+$/, '')
+    .trim();
+}
+
 export function parseFileName(name) {
   let base = name.replace(/\.[^.]+$/, '').replace(/_/g, ' ').trim();
   base = base.replace(/^\d{1,3}\s*[-.)]\s*/, ''); // "01 - ", "02. "
-  base = base.replace(/\s*[\(\[](official|video|audio|lyrics?|letra|hd|hq)[^\)\]]*[\)\]]/gi, '').trim();
+  base = cleanTitle(base);
   const parts = base.split(/\s+[-–]\s+/);
-  if (parts.length >= 2) return { artist: parts[0].trim(), title: parts.slice(1).join(' - ').trim() };
+  if (parts.length >= 2) return { artist: parts[0].trim(), title: cleanTitle(parts.slice(1).join(' - ')) };
   return { artist: '', title: base };
 }
 
@@ -142,7 +153,7 @@ export async function readTags(file) {
   } catch { tags = {}; }
   const fromName = parseFileName(file.name);
   return {
-    title: tags.title || fromName.title || file.name,
+    title: cleanTitle(tags.title) || fromName.title || file.name,
     artist: tags.artist || tags.albumArtist || fromName.artist || '',
     album: tags.album || '',
     cover: tags.cover && tags.cover.size > 200 ? tags.cover : null,
