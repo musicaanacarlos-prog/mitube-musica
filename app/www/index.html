@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c0d0e">
+<title>MiTube Música</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="sprite"></div>
+
+<!-- LOGIN -->
+<section id="login" class="login" hidden>
+  <div class="login-card">
+    <img src="icon.png" alt="" class="login-logo">
+    <h1>MiTube Música</h1>
+    <p class="muted">Entra una vez y ya no te lo vuelve a pedir en este móvil.</p>
+    <form id="login-form" autocomplete="off">
+      <label for="login-name">Tu nombre</label>
+      <input id="login-name" type="text" maxlength="24" autocapitalize="words" required placeholder="Por ejemplo, Carlos">
+      <label for="login-pass">Contraseña</label>
+      <input id="login-pass" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+      <p id="login-error" class="error" hidden></p>
+      <button class="btn btn-primary btn-block" type="submit" id="login-btn">Entrar</button>
+    </form>
+  </div>
+</section>
+
+<!-- APP -->
+<div id="app" class="app" hidden>
+  <header class="topbar">
+    <button class="icon-btn" id="back-btn" aria-label="Atrás" hidden><svg><use href="#i-chevron-left"/></svg></button>
+    <h1 id="view-title">Inicio</h1>
+    <button class="icon-btn" id="settings-btn" aria-label="Ajustes"><svg><use href="#i-settings"/></svg></button>
+  </header>
+
+  <div id="update-banner" class="banner" hidden>
+    <span>Hay una versión nueva de la app.</span>
+    <button class="btn btn-small btn-primary" id="update-btn">Actualizar</button>
+  </div>
+
+  <main id="view" class="view"></main>
+
+  <div id="mini" class="mini" hidden>
+    <div class="mini-progress"><span id="mini-bar"></span></div>
+    <button class="mini-main" id="mini-open" aria-label="Abrir reproductor">
+      <span class="cover cover-sm" id="mini-cover"></span>
+      <span class="mini-text"><strong id="mini-title"></strong><span id="mini-artist"></span></span>
+    </button>
+    <button class="icon-btn" id="mini-play" aria-label="Reproducir o pausar"><svg><use href="#f-player-play"/></svg></button>
+    <button class="icon-btn" id="mini-next" aria-label="Siguiente"><svg><use href="#f-player-skip-forward"/></svg></button>
+  </div>
+
+  <nav class="tabbar">
+    <button data-tab="home" class="active"><svg><use href="#i-home"/></svg><span>Inicio</span></button>
+    <button data-tab="search"><svg><use href="#i-search"/></svg><span>Buscar</span></button>
+    <button data-tab="library"><svg><use href="#i-books"/></svg><span>Biblioteca</span></button>
+    <button data-tab="upload"><svg><use href="#i-upload"/></svg><span>Subir</span></button>
+  </nav>
+</div>
+
+<!-- REPRODUCTOR A PANTALLA COMPLETA -->
+<section id="player" class="player" hidden>
+  <div class="player-top">
+    <button class="icon-btn" id="player-close" aria-label="Cerrar"><svg><use href="#i-chevron-down"/></svg></button>
+    <span class="muted small" id="player-context">Reproduciendo</span>
+    <button class="icon-btn" id="player-more" aria-label="Opciones"><svg><use href="#i-dots-vertical"/></svg></button>
+  </div>
+  <div class="player-cover" id="player-cover"></div>
+  <div class="player-meta">
+    <div class="player-titles">
+      <h2 id="player-title"></h2>
+      <button class="link" id="player-artist"></button>
+    </div>
+    <button class="icon-btn fav" id="player-fav" aria-label="Favorita"><svg><use href="#i-heart"/></svg></button>
+  </div>
+  <div class="seek">
+    <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Posición">
+    <div class="seek-times"><span id="t-cur">0:00</span><span id="t-dur">0:00</span></div>
+  </div>
+  <div class="controls">
+    <button class="icon-btn" id="btn-shuffle" aria-label="Aleatorio"><svg><use href="#i-arrows-shuffle"/></svg></button>
+    <button class="icon-btn big" id="btn-prev" aria-label="Anterior"><svg><use href="#f-player-skip-back"/></svg></button>
+    <button class="play-btn" id="btn-play" aria-label="Reproducir o pausar"><svg><use href="#f-player-play"/></svg></button>
+    <button class="icon-btn big" id="btn-next" aria-label="Siguiente"><svg><use href="#f-player-skip-forward"/></svg></button>
+    <button class="icon-btn" id="btn-repeat" aria-label="Repetir"><svg><use href="#i-repeat"/></svg></button>
+  </div>
+</section>
+
+<!-- HOJA DE OPCIONES / DIÁLOGOS -->
+<div id="sheet-wrap" class="sheet-wrap" hidden>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
+</div>
+<div id="toast" class="toast" hidden></div>
+
+<script src="vendor/capacitor.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

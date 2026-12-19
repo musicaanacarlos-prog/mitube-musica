@@ -1,0 +1,23 @@
+name: Configurar nube (CORS)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  cors:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Permitir que la app suba y lea canciones
+        env:
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+        run: |
+          set -e
+          AUTH=$(curl -sf -u "$B2_KEY_ID:$B2_APP_KEY" https://api.backblazeb2.com/b2api/v3/b2_authorize_account)
+          API=$(echo "$AUTH" | jq -r .apiInfo.storageApi.apiUrl)
+          TOKEN=$(echo "$AUTH" | jq -r .authorizationToken)
+          ACC=$(echo "$AUTH" | jq -r .accountId)
+          BUCKET_ID=$(echo "$AUTH" | jq -r '.apiInfo.storageApi.allowed.buckets[0].id')
+          RULES='[{"corsRuleName":"mitubeApp","allowedOrigins":["https://localhost","https://musicaanacarlos-prog.github.io"],"allowedOperations":["s3_get","s3_head","s3_put","s3_delete","s3_post","b2_download_file_by_name","b2_download_file_by_id"],"allowedHeaders":["*"],"exposeHeaders":["ETag","x-amz-request-id"],"maxAgeSeconds":3600}]'
+          BODY=$(jq -n --arg a "$ACC" --arg b "$BUCKET_ID" --argjson r "$RULES" '{accountId:$a,bucketId:$b,corsRules:$r}')
+          curl -sS -H "Authorization: $TOKEN" -d "$BODY" "$API/b2api/v3/b2_update_bucket" | jq '{bucketName, corsRules}'

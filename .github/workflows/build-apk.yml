@@ -1,0 +1,73 @@
+name: Compilar APK
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/build-apk.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Versión
+        id: v
+        run: |
+          echo "name=1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - name: Preparar proyecto Android
+        working-directory: app
+        env:
+          VERSION_NAME: ${{ steps.v.outputs.name }}
+          VERSION_CODE: ${{ steps.v.outputs.code }}
+          SIGN: '1'
+        run: |
+          npm ci
+          node scripts/vendor.mjs
+          echo "export const APP_VERSION = '${VERSION_NAME}';" > www/js/version.js
+          npx cap add android
+          node scripts/patch-android.mjs
+          npx cap sync android
+
+      - name: Clave de firma
+        run: echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Compilar
+        working-directory: app/android
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: mitube
+          KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Publicar versión
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK="MiTube-Musica-${{ steps.v.outputs.name }}.apk"
+          cp app/android/app/build/outputs/apk/release/app-release.apk "$APK"
+          gh release create "v${{ steps.v.outputs.name }}" "$APK" \
+            --title "MiTube Música ${{ steps.v.outputs.name }}" \
+            --notes "Instala este APK en el móvil para actualizar la app."
