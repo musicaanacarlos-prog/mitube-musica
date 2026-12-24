@@ -14,8 +14,13 @@ import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.session.LibraryResult;
 import androidx.media3.session.MediaLibraryService;
 import androidx.media3.session.MediaSession;
@@ -69,6 +74,11 @@ public class PlaybackService extends MediaLibraryService {
     private long trackedMs = 0, trackedDur = 0, lastTick = 0;
     private float lastVolume = -1f;
 
+    // recuperación de errores (cortes de red, enlaces caducados...)
+    private int errorStreak = 0;
+    private long lastErrorAt = 0;
+    private String lastErrorId = null;
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -78,6 +88,7 @@ public class PlaybackService extends MediaLibraryService {
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build();
         player = new ExoPlayer.Builder(this)
+                .setMediaSourceFactory(mediaSourceFactory())
                 .setAudioAttributes(attrs, true)          // gestiona el foco de audio (llamadas, GPS...)
                 .setHandleAudioBecomingNoisy(true)        // pausa si se desconectan los auriculares
                 .setWakeMode(C.WAKE_MODE_NETWORK)         // mantiene CPU y wifi despiertos mientras suena
@@ -85,8 +96,17 @@ public class PlaybackService extends MediaLibraryService {
         player.addListener(new Player.Listener() {
             @Override
             public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
-                if (fading && player.getCurrentMediaItemIndex() != fadeTo) cancelFade();
+                // si el usuario cambia de canción a mano durante un fundido, el fundido se cancela
+                if (fading && (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || player.getCurrentMediaItemIndex() != fadeTo)) cancelFade();
                 lastVolume = -1f;
+            }
+            @Override
+            public void onPlayerError(@NonNull PlaybackException error) {
+                recoverFromError();
+            }
+            @Override
+            public void onPlaybackStateChanged(int state) {
+                if (state == Player.STATE_READY) { errorStreak = 0; lastErrorId = null; }
             }
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
@@ -104,6 +124,41 @@ public class PlaybackService extends MediaLibraryService {
                 .setSessionActivity(pi)
                 .build();
         handler.post(tick);
+    }
+
+    /** Descargas por internet con más paciencia: reintenta los cortes de red en vez de rendirse a la primera. */
+    private DefaultMediaSourceFactory mediaSourceFactory() {
+        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
+                .setConnectTimeoutMs(15000)
+                .setReadTimeoutMs(20000)
+                .setAllowCrossProtocolRedirects(true);
+        return new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http))
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(6));
+    }
+
+    /**
+     * Si una canción falla (red, enlace caducado...), el reproductor se queda parado y antes había que
+     * cerrar la app. Ahora: reintenta la misma una vez y, si vuelve a fallar, pasa a la siguiente.
+     * Si fallan varias seguidas, se para (para no saltar sin fin) y la app renueva los enlaces.
+     */
+    private void recoverFromError() {
+        if (player == null) return;
+        cancelFade();
+        long now = System.currentTimeMillis();
+        if (now - lastErrorAt > 60000) errorStreak = 0;
+        lastErrorAt = now;
+        errorStreak++;
+        if (errorStreak > 4) return; // demasiados fallos seguidos: se queda en pausa
+        MediaItem cur = player.getCurrentMediaItem();
+        String id = cur != null ? cur.mediaId : null;
+        final boolean retrySame = id != null && !id.equals(lastErrorId);
+        lastErrorId = id;
+        handler.postDelayed(() -> {
+            if (player == null || player.getPlaybackState() != Player.STATE_IDLE) return;
+            if (!retrySame && player.hasNextMediaItem()) player.seekToNextMediaItem();
+            player.prepare();
+            player.play();
+        }, retrySame ? 800 : 400);
     }
 
     @Nullable
@@ -223,7 +278,7 @@ public class PlaybackService extends MediaLibraryService {
     private void startFade(int next, long remaining, long now) {
         if (fader == null) {
             // sin gestión de foco de audio: solo suena unos segundos solapado con el principal
-            fader = new ExoPlayer.Builder(this).build();
+            fader = new ExoPlayer.Builder(this).setMediaSourceFactory(mediaSourceFactory()).build();
         }
         MediaItem item = player.getMediaItemAt(next);
         fader.setMediaItem(item);
@@ -257,10 +312,10 @@ public class PlaybackService extends MediaLibraryService {
 
     private void completeFade(float gNext, boolean alreadyThere) {
         long pos = fader.getCurrentPosition();
+        fading = false; // antes de saltar, para que el salto no se tome como un cambio manual
         if (alreadyThere) player.seekTo(pos);
         else player.seekTo(fadeTo, pos);
         setMainVolume(gNext);
-        fading = false;
         // el solapado sigue un instante para tapar el pequeño hueco del salto
         faderStopAt = System.currentTimeMillis() + 450;
     }

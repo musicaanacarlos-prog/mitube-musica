@@ -108,6 +108,7 @@ public class MusicPlayerPlugin extends Plugin {
         s.put("shuffle", controller.getShuffleModeEnabled());
         s.put("repeat", controller.getRepeatMode());
         s.put("count", controller.getMediaItemCount());
+        s.put("error", controller.getPlayerError() != null && controller.getPlaybackState() == Player.STATE_IDLE);
         return s;
     }
 
@@ -165,13 +166,15 @@ public class MusicPlayerPlugin extends Plugin {
 
     @PluginMethod public void play(PluginCall call) { withController(call, c -> { if (c.getPlaybackState() == Player.STATE_IDLE) c.prepare(); c.play(); call.resolve(); }); }
     @PluginMethod public void pause(PluginCall call) { withController(call, c -> { c.pause(); call.resolve(); }); }
-    @PluginMethod public void next(PluginCall call) { withController(call, c -> { c.seekToNextMediaItem(); call.resolve(); }); }
-    @PluginMethod public void previous(PluginCall call) { withController(call, c -> { c.seekToPrevious(); call.resolve(); }); }
+    // Si el reproductor se quedó parado por un error, cambiar de canción lo vuelve a poner en marcha.
+    private static void wake(MediaController c) { if (c.getPlaybackState() == Player.STATE_IDLE && c.getMediaItemCount() > 0) { c.prepare(); c.play(); } }
+    @PluginMethod public void next(PluginCall call) { withController(call, c -> { c.seekToNextMediaItem(); wake(c); call.resolve(); }); }
+    @PluginMethod public void previous(PluginCall call) { withController(call, c -> { c.seekToPrevious(); wake(c); call.resolve(); }); }
 
     @PluginMethod
     public void seekTo(PluginCall call) {
         double pos = call.getDouble("position", 0.0);
-        withController(call, c -> { c.seekTo((long) (pos * 1000)); call.resolve(); });
+        withController(call, c -> { c.seekTo((long) (pos * 1000)); if (c.getPlaybackState() == Player.STATE_IDLE && c.getMediaItemCount() > 0) c.prepare(); call.resolve(); });
     }
 
     @PluginMethod

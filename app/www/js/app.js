@@ -859,9 +859,28 @@ function paintSleep() {
   btn.classList.toggle('on', !!(S.sleep.at || S.sleep.end));
 }
 
+// Si el reproductor nativo se quedó parado por un fallo (p. ej. enlace caducado), le damos la cola
+// con enlaces nuevos y sigue desde donde iba. Como mucho una vez cada 30 segundos.
+let lastRecover = 0;
+async function recoverQueue() {
+  const now = Date.now();
+  if (now - lastRecover < 30000) return;
+  lastRecover = now;
+  try {
+    const q = await S.player.getQueue();
+    const songs = songsOf(q.ids);
+    if (!songs.length) return;
+    const cur = q.ids[q.index];
+    const idx = Math.max(0, songs.findIndex((s) => s.id === cur));
+    await S.player.setQueue(await itemsFor(songs), idx, { play: true, position: S.ps.position || 0 });
+  } catch { /* se reintenta en el próximo fallo */ }
+}
+
 let lastSave = 0;
 function onPlayerState(ps) {
   S.ps = ps;
+  // el reproductor nativo primero intenta arreglarlo solo; si sigue parado, renovamos los enlaces
+  if (ps.error && !S.recoverTimer) S.recoverTimer = setTimeout(() => { S.recoverTimer = null; if (S.ps.error) recoverQueue(); }, 2500);
   const s = S.byId.get(ps.mediaId);
   const mini = $('#mini');
   mini.hidden = !s;

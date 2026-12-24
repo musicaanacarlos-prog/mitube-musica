@@ -36,6 +36,7 @@ class NativeEngine {
       shuffle: !!s.shuffle,
       repeat: REPEAT_NAME[s.repeat] || 'off',
       count: s.count || 0,
+      error: !!s.error,
     };
     this.onChange(this.state);
   }
@@ -87,7 +88,12 @@ class WebEngine {
     const a = this.audio;
     ['play', 'pause', 'loadedmetadata', 'durationchange'].forEach((ev) => a.addEventListener(ev, () => this._emit()));
     a.addEventListener('ended', () => this._ended());
-    a.addEventListener('error', () => { if (this.items.length) setTimeout(() => this.next(true), 600); });
+    a.addEventListener('error', () => {
+      // al pasar canciones muy rápido el navegador cancela la anterior: eso no es un fallo de verdad
+      if (!this.items.length || !a.error || a.error.code === 1) return;
+      const failed = this.pos;
+      setTimeout(() => { if (this.pos === failed) this.next(true); }, 600);
+    });
     setInterval(() => this._tick(), 500);
     if ('mediaSession' in navigator) {
       const ms = navigator.mediaSession;
