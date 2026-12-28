@@ -96,6 +96,7 @@ public class PlaybackService extends MediaLibraryService {
         player.addListener(new Player.Listener() {
             @Override
             public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
+                saveQueue();
                 // si el usuario cambia de canción a mano durante un fundido, el fundido se cancela
                 if (fading && (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || player.getCurrentMediaItemIndex() != fadeTo)) cancelFade();
                 lastVolume = -1f;
@@ -110,6 +111,7 @@ public class PlaybackService extends MediaLibraryService {
             }
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
+                if (!isPlaying) saveQueue();
                 if (!isPlaying && fading && !player.getPlayWhenReady()) cancelFade();
                 if (!isPlaying) flushListening(false);
             }
@@ -123,6 +125,11 @@ public class PlaybackService extends MediaLibraryService {
         session = new MediaLibrarySession.Builder(this, player, new Callback())
                 .setSessionActivity(pi)
                 .build();
+        // Que el coche y Android Auto reserven siempre el hueco de "siguiente" y "anterior"
+        Bundle extras = new Bundle();
+        extras.putBoolean("android.media.playback.ALWAYS_RESERVE_SPACE_FOR.ACTION_SKIP_TO_NEXT", true);
+        extras.putBoolean("android.media.playback.ALWAYS_RESERVE_SPACE_FOR.ACTION_SKIP_TO_PREVIOUS", true);
+        session.setSessionExtras(extras);
         handler.post(tick);
     }
 
@@ -238,6 +245,10 @@ public class PlaybackService extends MediaLibraryService {
         if (d != C.TIME_UNSET && d > 0) trackedDur = d;
         lastTick = now;
 
+        // --- que siempre haya "siguiente" (como la reproducción automática de Spotify) ---
+        ensureNext();
+        if (player.isPlaying() && now - lastQueueSave > 10000) saveQueue();
+
         // --- temporizador para dormir ---
         long sleepAt = prefLong("sleepAt");
         boolean sleepEnd = prefBool("sleepEnd", false);
@@ -327,6 +338,82 @@ public class PlaybackService extends MediaLibraryService {
         if (fader != null) { fader.stop(); fader.clearMediaItems(); }
         lastVolume = -1f;
         if (player != null) setMainVolume(gainOf(player.getCurrentMediaItem()));
+    }
+
+    /* =================== cola: siempre con siguiente y recordada para el coche =================== */
+
+    private long lastQueueSave = 0;
+    private long lastExtend = 0;
+
+    /**
+     * Si suena la última canción de la cola (o la cola es de una sola canción), el coche no muestra
+     * el botón de "siguiente" y los botones del volante no hacen nada. Como Spotify, al llegar al
+     * final añadimos más canciones de la biblioteca, mezcladas, para que siempre haya siguiente.
+     */
+    private void ensureNext() {
+        if (player.getMediaItemCount() == 0 || player.hasNextMediaItem()) return;
+        if (player.getRepeatMode() != Player.REPEAT_MODE_OFF || prefBool("sleepEnd", false)) return;
+        long now = System.currentTimeMillis();
+        if (now - lastExtend < 5000) return;
+        lastExtend = now;
+        Lib lib = loadLib();
+        if (lib.songs.isEmpty()) return;
+        java.util.Set<String> inQueue = new java.util.HashSet<>();
+        for (int i = 0; i < player.getMediaItemCount(); i++) inQueue.add(player.getMediaItemAt(i).mediaId);
+        List<JSONObject> pool = new ArrayList<>();
+        for (JSONObject s : lib.songs) if (!inQueue.contains(s.optString("id"))) pool.add(s);
+        if (pool.isEmpty()) {
+            // ya estaba toda la biblioteca: otra vuelta mezclada (sin repetir la que suena)
+            MediaItem cur = player.getCurrentMediaItem();
+            String curId = cur != null ? cur.mediaId : "";
+            for (JSONObject s : lib.songs) if (!s.optString("id").equals(curId)) pool.add(s);
+        }
+        if (pool.isEmpty()) return;
+        Collections.shuffle(pool);
+        if (pool.size() > 50) pool = pool.subList(0, 50);
+        player.addMediaItems(plainItems(pool));
+    }
+
+    private void saveQueue() {
+        if (player == null || prefs == null) return;
+        lastQueueSave = System.currentTimeMillis();
+        try {
+            JSONArray ids = new JSONArray();
+            for (int i = 0; i < player.getMediaItemCount(); i++) ids.put(player.getMediaItemAt(i).mediaId);
+            JSONObject o = new JSONObject();
+            o.put("ids", ids);
+            o.put("index", player.getCurrentMediaItemIndex());
+            o.put("position", Math.max(0, player.getCurrentPosition()));
+            prefs.edit().putString("lastQueue", o.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
+    /** Cola para reanudar desde el coche o los auriculares cuando la app no estaba abierta. */
+    private MediaSession.MediaItemsWithStartPosition resumeQueue() {
+        Lib lib = loadLib();
+        List<JSONObject> songs = new ArrayList<>();
+        int index = 0; long pos = 0;
+        try {
+            String raw = prefs.getString("lastQueue", "");
+            if (raw != null && !raw.isEmpty()) {
+                JSONObject o = new JSONObject(raw);
+                JSONArray ids = o.optJSONArray("ids");
+                int savedIdx = o.optInt("index", 0);
+                if (ids != null) for (int i = 0; i < ids.length(); i++) {
+                    JSONObject s = lib.byId.get(ids.optString(i));
+                    if (s == null) { if (i < savedIdx) savedIdx--; continue; }
+                    songs.add(s);
+                }
+                index = Math.max(0, Math.min(savedIdx, songs.size() - 1));
+                pos = o.optLong("position", 0);
+            }
+        } catch (Exception ignored) { }
+        if (songs.isEmpty()) {
+            songs.addAll(lib.songs);
+            Collections.shuffle(songs);
+            index = 0; pos = 0;
+        }
+        return new MediaSession.MediaItemsWithStartPosition(plainItems(songs), index, pos);
     }
 
     /* =================== registro de escuchas =================== */
@@ -560,6 +647,13 @@ public class PlaybackService extends MediaLibraryService {
             int from = Math.max(0, page * pageSize);
             int to = Math.min(items.size(), from + pageSize);
             return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(from < to ? items.subList(from, to) : new ArrayList<>()), params));
+        }
+
+        @NonNull
+        @Override
+        public ListenableFuture<MediaSession.MediaItemsWithStartPosition> onPlaybackResumption(
+                @NonNull MediaSession mediaSession, @NonNull MediaSession.ControllerInfo controller, boolean isForPlayback) {
+            return Futures.immediateFuture(resumeQueue());
         }
 
         @NonNull
